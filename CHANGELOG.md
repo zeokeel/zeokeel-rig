@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.39.1 — 2026-12-01
+
+### Fixed
+
+- `tools/mcp`：`oauth_test.go` 与 `auth/auth_test.go` 的 map 字面量没有过 `gofmt`，`ci / gofmt`
+  因此失败（v0.39.0 的 release 跑不过，主 CI 的两个用例文件一直带着这个格式问题）。纯格式提交，
+  无行为变化。
+
 ## v0.39.0 — 2026-12-01
 
 ### Added
