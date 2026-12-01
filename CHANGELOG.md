@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.39.1 — 2026-12-01
+
+### Fixed
+
+- `tools/mcp`：`oauth_test.go` 与 `auth/auth_test.go` 的 map 字面量没有过 `gofmt`，`ci / gofmt`
+  因此失败（v0.39.0 的 release 跑不过，主 CI 的两个用例文件一直带着这个格式问题）。纯格式提交，
+  无行为变化。
+
+## v0.39.0 — 2026-12-01
+
+### Added
+
+- `mcp`：OAuth 回调可以由**宿主代收**。`OAuthConfig.RedirectURI` 现在接受任意绝对
+  http(s) 地址：127.0.0.1 的回环地址仍由 rig 监听，其它地址不监听任何端口，改由宿主在
+  自己的公开地址上接收授权服务器的 302，再调用新的 `OAuthClient.HandleCallback(ctx, callbackURL)`
+  把结果交回正在 `Wait` 的流程。`OAuthFlow.State` 随授权 URL 一并返回，宿主据此把回调
+  对回这次流程（state 不匹配的调用不会投递任何结果）。
+  这条是给"浏览器与本进程不在同一台机器"的 Web 部署用的：以前只有回环回调，公网/局域网
+  界面下 OAuth 永远等不到回调。
+
 ## v0.38.1 — 2026-11-24
 
 ### Fixed

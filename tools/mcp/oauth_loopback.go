@@ -23,6 +23,9 @@ type oauthLoopback struct {
 	server      *http.Server
 	result      chan oauthCallbackResult
 	closeOnce   sync.Once
+	// external 表示这个回调地址不归我们监听：宿主（网关）在自己的公开地址上
+	// 代收回调，再用 OAuthClient.HandleCallback 把结果交回来。
+	external bool
 }
 
 // oauthCallbackResult 是回调解析结果（不包含令牌，只有 code/state/iss）。
@@ -43,6 +46,12 @@ func startLoopback(redirectURI string) (*oauthLoopback, error) {
 		err      error
 		path     = "/callback"
 	)
+	if target, external, parseErr := parseCallbackRedirect(redirectURI); parseErr != nil {
+		return nil, parseErr
+	} else if external {
+		// 宿主代收回调：不监听任何端口，等待 HandleCallback 投递结果。
+		return &oauthLoopback{redirectURI: target, path: callbackPath(target), result: make(chan oauthCallbackResult, 1), external: true}, nil
+	}
 	if strings.TrimSpace(redirectURI) == "" {
 		listener, err = net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -102,11 +111,7 @@ func (l *oauthLoopback) handleCallback(writer http.ResponseWriter, request *http
 	case result.code == "":
 		result.err = oauthErrorf(OAuthErrTokenExchange, "authorization callback has no code")
 	}
-	select {
-	case l.result <- result:
-	default:
-		// 只接受第一个回调；重复回调（浏览器重试）不阻塞 handler。
-	}
+	l.deliver(result)
 	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	status := http.StatusOK
 	title := "Authorization complete"
@@ -175,6 +180,9 @@ func (l *oauthLoopback) close() error {
 		return nil
 	}
 	l.closeOnce.Do(func() {
+		if l.external {
+			return
+		}
 		if l.server != nil {
 			_ = l.server.Close()
 		}
@@ -205,4 +213,67 @@ func parseLoopbackRedirect(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("loopback redirect URI %q must not contain a query or fragment", raw)
 	}
 	return parsed, nil
+}
+
+// deliver 投递一次回调结果（只接受第一个：浏览器重试与宿主重复调用都不阻塞）。
+func (l *oauthLoopback) deliver(result oauthCallbackResult) {
+	select {
+	case l.result <- result:
+	default:
+	}
+}
+
+// parseCallbackRedirect 判断一个 redirect URI 由谁收：
+//
+//   - 空值 → 回环自动端口（listener 模式）；
+//   - http://127.0.0.1:<port>/<path> → 回环固定端口（listener 模式）；
+//   - 其它绝对 http(s) 地址 → 宿主代收（external 模式，见 HandleCallback）。
+//
+// 拒绝 userinfo、query 与 fragment：它们要么是凭据泄漏面，要么会改写我们校验的
+// 回调语义；path 允许，因为网关需要区分自己的路由。
+func parseCallbackRedirect(raw string) (target string, external bool, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false, nil
+	}
+	parsed, parseErr := url.Parse(trimmed)
+	if parseErr != nil {
+		return "", false, parseErr
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", false, fmt.Errorf("redirect URI %q must use http or https", raw)
+	}
+	if parsed.Host == "" {
+		return "", false, fmt.Errorf("redirect URI %q has no host", raw)
+	}
+	if parsed.User != nil {
+		return "", false, fmt.Errorf("redirect URI %q must not carry userinfo", raw)
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", false, fmt.Errorf("redirect URI %q must not contain a query or fragment", raw)
+	}
+	if strings.EqualFold(parsed.Hostname(), "localhost") {
+		// 只认 127.0.0.1 作为回环：localhost 会随 /etc/hosts 解析到别处，
+		// 而"看起来是本机"的地址不该被当成回环信任。需要时用 127.0.0.1。
+		return "", false, fmt.Errorf("loopback redirect URI %q must use 127.0.0.1", raw)
+	}
+	if strings.EqualFold(parsed.Hostname(), "127.0.0.1") {
+		if parsed.Scheme != "http" {
+			return "", false, fmt.Errorf("loopback redirect URI %q must use http", raw)
+		}
+		if parsed.Port() == "" {
+			return "", false, fmt.Errorf("loopback redirect URI %q must include an explicit port", raw)
+		}
+		return parsed.String(), false, nil
+	}
+	return parsed.String(), true, nil
+}
+
+// callbackPath 返回一个回调地址的 path（默认 "/"）。
+func callbackPath(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Path == "" {
+		return "/"
+	}
+	return parsed.Path
 }
