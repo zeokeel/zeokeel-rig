@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/zeokeel/zeokeel-rig v0.26.1
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.63.0
 )
 
 require (
