@@ -23,7 +23,7 @@
 - 工作树干净（`git status --short` 无输出），且基于最新的 `origin/main`。
 - 发版范围已冻结：发版提交与 tag 之间不再合入功能改动。
 - 环境里有 `gh`（GitHub CLI）且已登录；需要能跑 `workflow_dispatch`。
-- 仓库侧设置（不在仓库文件内，由维护者维护）：`main` 需要必需 CI 检查、禁止 force-push 与删除；`v*` tag 受 ruleset 保护，禁止更新/删除/强移已发布 tag；`release` environment 存在。
+- 仓库侧设置（不在仓库文件内，由维护者维护）：`main` 需要必需 CI 检查（当前 `test`、`lint`）、要求线性历史（squash/rebase 合并）、禁止 force-push 与删除，**不要求提交签名**（2026-12-01 由维护者移除：这是个人 SDK，签名只证明"是谁提交的"，内容的可信度来自 `main` 上的 CI 与 tag/版本一致性检查，而签名要求会让自动化与协作者的每个提交都卡在合并门禁上）；`v*` tag 受 ruleset 保护，禁止更新/删除/强移已发布 tag；`release` environment 存在。
 
 ## 整体流程
 
