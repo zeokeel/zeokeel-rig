@@ -172,7 +172,8 @@ func (a *fakeAS) serveRegister(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if len(request.RedirectURIs) != 1 || !strings.HasPrefix(request.RedirectURIs[0], "http://127.0.0.1:") {
+	// 回环与宿主代收（外部地址）都是合法的 redirect_uri；只要求是绝对 http(s)。
+	if len(request.RedirectURIs) != 1 || !strings.HasPrefix(request.RedirectURIs[0], "http") {
 		writeJSONLocked(a.t, w, http.StatusBadRequest, map[string]string{"error": "invalid_redirect_uri"})
 		return
 	}
