@@ -48,7 +48,10 @@ type Config struct {
 	// ClientID/ClientSecret optionally pin a pre-registered client.
 	ClientID     string
 	ClientSecret string
-	// RedirectURI optionally pins the loopback redirect.
+	// RedirectURI optionally pins the redirect: a 127.0.0.1 loopback address is
+	// listened to here; any other absolute http(s) address is handled by the host
+	// (OAuthClient.HandleCallback), which is the only option when the browser is
+	// not on this machine (a Web gateway on a LAN/public address).
 	RedirectURI string
 	// OpenBrowser opens the authorization URL on the host UI thread (nil makes
 	// interactive authorization unavailable; stored tokens can still refresh).
