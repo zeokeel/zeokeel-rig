@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.39.2 — 2026-12-01
+
+### Changed
+
+- `golang.org/x/sys` → v0.50.0，`modernc.org/sqlite` → v1.63.0（含 `session/sqlite` 子模块自己的
+  go.mod/go.sum），`actions/setup-go` → v7.1.0。三个 dependabot PR 之前一直红：根模块的 gofmt
+  门禁没通过（由 v0.39.1 修好），且子模块的 `go mod tidy` 与根模块的依赖不一致——两侧现在对齐。
+
 ## v0.39.1 — 2026-12-01
 
 ### Fixed
