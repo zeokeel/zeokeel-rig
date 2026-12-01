@@ -146,8 +146,12 @@ type OAuthConfig struct {
 	// ClientID/ClientSecret 可选：预注册客户端。ClientID 非空时跳过动态注册。
 	ClientID     string
 	ClientSecret string
-	// RedirectURI 可选：只允许 http://127.0.0.1:<port>/<path> 形式的回环地址；
-	// 空值自动监听 127.0.0.1:0 并生成回调地址。
+	// RedirectURI 可选：
+	//   - 空值：监听 127.0.0.1:0，自动生成回调地址；
+	//   - http://127.0.0.1:<port>/<path>：监听该回环端口；
+	//   - 其它绝对 http(s) 地址：由宿主代收回调（例如 Web 网关的公网/局域网地址），
+	//     宿主在收到授权服务器重定向后调用 OAuthClient.HandleCallback。
+	//     浏览器与产品不在同一台机器时只有这一种方式能用。
 	RedirectURI string
 	// OpenBrowser 由宿主提供，在 UI 线程打开授权页；nil 表示无桌面环境
 	// （交互式授权返回 OAuthErrInteractiveUnavailable，已有令牌仍可刷新）。
@@ -170,9 +174,12 @@ type OAuthConfig struct {
 type OAuthFlow struct {
 	AuthURL     string
 	RedirectURI string
-	Issuer      string
-	Scopes      []string
-	ExpiresAt   time.Time
+	// State 是本次授权的 state。宿主代收回调时用它把回调对回这次流程
+	// （它本来就出现在授权 URL 里，不是机密；PKCE verifier 仍然只在客户端内部）。
+	State     string
+	Issuer    string
+	Scopes    []string
+	ExpiresAt time.Time
 }
 
 // OAuthStatus 是当前授权状态的只读快照（Status 不做 I/O）。
@@ -260,7 +267,7 @@ func NewOAuthClient(cfg OAuthConfig) (*OAuthClient, error) {
 		return nil, errors.New("mcp: OAuthConfig.TokenStore is required")
 	}
 	if cfg.RedirectURI != "" {
-		if _, err := parseLoopbackRedirect(cfg.RedirectURI); err != nil {
+		if _, _, err := parseCallbackRedirect(cfg.RedirectURI); err != nil {
 			return nil, fmt.Errorf("mcp: OAuthConfig.RedirectURI: %w", err)
 		}
 	}
@@ -444,6 +451,7 @@ func (c *OAuthClient) Prepare(ctx context.Context) (OAuthFlow, error) {
 	return OAuthFlow{
 		AuthURL:     authURL,
 		RedirectURI: loop.redirectURI,
+		State:       stateValue,
 		Issuer:      metadata.issuer,
 		Scopes:      append([]string(nil), scopes...),
 		ExpiresAt:   flow.expiresAt,
@@ -781,4 +789,46 @@ func sameOrigin(left, right *url.URL) bool {
 		return false
 	}
 	return strings.EqualFold(left.Scheme, right.Scheme) && strings.EqualFold(left.Host, right.Host)
+}
+
+// HandleCallback 把宿主代收的授权回调交给正在等待的 Wait。
+//
+// 只有 RedirectURI 是外部地址（非回环）时才有意义：此时 rig 没有监听任何端口，
+// 授权服务器的 302 落到宿主的公开地址上，宿主解析出完整回调 URL 后调用本方法。
+//
+// state 必须与当前流程一致：不一致的调用不会投递任何结果（否则一个伪造回调就
+// 能让流程以别人的 code 结束）。code 是否有效由随后的令牌交换判定。
+func (c *OAuthClient) HandleCallback(ctx context.Context, callbackURL string) error {
+	if c == nil {
+		return oauthErrorf(OAuthErrInvalidConfig, "nil OAuthClient")
+	}
+	parsed, err := url.Parse(strings.TrimSpace(callbackURL))
+	if err != nil {
+		return oauthWrap(OAuthErrInvalidConfig, err, "parse authorization callback")
+	}
+	query := parsed.Query()
+	state := query.Get("state")
+	c.mu.Lock()
+	active := c.flow
+	c.mu.Unlock()
+	if active == nil {
+		return oauthErrorf(OAuthErrInvalidConfig, "no authorization flow is in progress")
+	}
+	if subtle.ConstantTimeCompare([]byte(state), []byte(active.state)) != 1 {
+		return oauthErrorf(OAuthErrStateMismatch, "authorization response state does not match")
+	}
+	result := oauthCallbackResult{
+		code:  query.Get("code"),
+		state: state,
+		iss:   query.Get("iss"),
+	}
+	switch {
+	case query.Get("error") != "":
+		result.err = oauthErrorf(OAuthErrAccessDenied, "authorization server returned %q: %s",
+			query.Get("error"), safeSnippet([]byte(query.Get("error_description")), 200))
+	case result.code == "":
+		result.err = oauthErrorf(OAuthErrTokenExchange, "authorization callback has no code")
+	}
+	active.loop.deliver(result)
+	return nil
 }
